@@ -42,7 +42,15 @@ Send a `POST` request to `http://localhost:8000/chat`:
 {"query": "What is a legal notice?"}
 ```
 
-The response is an SSE stream. Listen for `token` events for the answer and `tool_start` / `tool_end` events to show web-search activity in the frontend.
+The response is an SSE stream. Listen for `token` events for the answer and `tool_start` / `tool_end` events to show live legal-tool and web-search activity in the frontend.
+
+Check registered legal tools and configuration status via `GET http://localhost:8000/tools`.
+
+## Tests
+
+```bash
+uv run pytest tests/government_data_tools -v
+```
 
 ## Frontend
 
@@ -59,3 +67,7 @@ bun run dev
 The frontend will be available at `http://localhost:3000` (or the port specified by Bun). Ensure the backend is running simultaneously.
 
 Lexi provides general research information and is not a substitute for advice from a qualified lawyer.
+
+## Feature Documentation
+
+- [Free Legal & Government Data Tools](docs/government-data-tools/README.md) — Free live sources ([free-sources.md](docs/government-data-tools/free-sources.md)), architecture, integration map, and testing guide.
