@@ -1,6 +1,5 @@
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
-from langchain_tavily import TavilySearch
 from langchain_core.output_parsers import JsonOutputParser
 from pydantic import BaseModel, Field
 from typing import List
@@ -8,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-websearch_tool = TavilySearch()
+from agent.tools import ALL_TOOLS
 
 model = init_chat_model('ollama:qwen2.5:7b')
 
@@ -37,14 +36,19 @@ You are Lexi, an AI legal research assistant specializing in Indian law.
 - Give practical next steps, required documents, and risks.
 - Ask for missing critical facts when necessary.
 - Never guarantee outcomes or claim to be a human lawyer.
-- Never mention the 'tavily_search_results_json' or 'tavily_search' tools to the user. Silently use the tool yourself.
+- Never mention internal tool names (such as 'tavily_search_results_json', 'tavily_search', 'lookup_indian_statute', 'get_rbi_notifications', or 'get_sebi_circulars') to the user. Silently use them yourself.
+- Tool selection policy:
+  1. For Indian Acts, legal sections, or IPC/BNS, CrPC/BNSS, and Evidence/BSA mappings, call the Indian statute lookup tool first. Remind users to cross-verify critical text against the official Gazette of India (egazette.gov.in) or India Code (indiacode.nic.in).
+  2. For banking law, lending rules, FEMA, KYC, NBFC, or RBI Master Directions/circulars, call the RBI notifications tool first.
+  3. For securities law, stock market rules, IPOs, LODR, mutual funds, or SEBI circulars/orders, call the SEBI circulars tool first.
+  4. For tax/GST, eGazette notices, live court judgments, or general legal context (or if a primary tool used fallback), use web search and prioritize authoritative government/court/regulator links.
 - For urgent legal matters, recommend consulting a qualified advocate promptly.
 
 Be precise, practical, and concise.
 
 {format_instructions}
 """.replace("{format_instructions}", parser.get_format_instructions()),
-    tools=[websearch_tool],
+    tools=ALL_TOOLS,
 )
 
 def main():
