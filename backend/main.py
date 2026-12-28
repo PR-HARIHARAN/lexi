@@ -1,4 +1,5 @@
 import json
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -8,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from agent.main import agent
+from agent.tools import TOOL_METADATA
 
 
 app = FastAPI(title="Lexi API")
@@ -40,6 +42,19 @@ def sse_event(event_type: str, data: Any) -> str:
     return f"event: {event_type}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
+def normalize_tool_output(output: Any) -> Any:
+    """Ensure tool_end output is JSON-friendly and preserves standardized envelope fields."""
+    if hasattr(output, "content"):
+        raw = output.content
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+    return output
+
+
 async def stream_chat(query: str) -> AsyncIterator[str]:
     yield sse_event("status", {"message": "started"})
 
@@ -63,7 +78,10 @@ async def stream_chat(query: str) -> AsyncIterator[str]:
             elif event_name == "on_tool_end":
                 yield sse_event(
                     "tool_end",
-                    {"name": event.get("name"), "output": data.get("output")},
+                    {
+                        "name": event.get("name"),
+                        "output": normalize_tool_output(data.get("output")),
+                    },
                 )
 
         yield sse_event("status", {"message": "completed"})
@@ -74,6 +92,16 @@ async def stream_chat(query: str) -> AsyncIterator[str]:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/tools")
+async def list_tools() -> dict[str, Any]:
+    tools = []
+    for meta in TOOL_METADATA:
+        env_key = meta.get("env_key")
+        configured = True if not env_key else bool(os.getenv(env_key))
+        tools.append({**meta, "configured": configured})
+    return {"tools": tools}
 
 
 @app.post("/chat")

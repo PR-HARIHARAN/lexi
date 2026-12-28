@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { SendHorizonal, Loader2, Sparkles, Bot, User, Globe, Search, MessageSquarePlus, ChevronDown } from "lucide-react";
+import { SendHorizonal, Loader2, Sparkles, Bot, User, Globe, Search, MessageSquarePlus, ChevronDown, Scale, Landmark, ShieldCheck } from "lucide-react";
 
 type ToolCall = {
   id: string;
@@ -93,7 +93,8 @@ export function Chat() {
         for (const event of events) {
           if (event.startsWith("event: ")) {
             const lines = event.split("\n");
-            const eventType = lines[0].replace("event: ", "");
+            const firstLine = lines[0] ?? "";
+            const eventType = firstLine.replace("event: ", "");
             const dataLine = lines.find((l) => l.startsWith("data: "));
             
             if (dataLine) {
@@ -131,9 +132,13 @@ export function Chat() {
                         const toolCalls = msg.toolCalls || [];
                         const updatedToolCalls = [...toolCalls];
                         for (let i = updatedToolCalls.length - 1; i >= 0; i--) {
-                          if (updatedToolCalls[i].name === data.name && updatedToolCalls[i].status === "running") {
-                            updatedToolCalls[i].output = data.output;
-                            updatedToolCalls[i].status = "completed";
+                          const current = updatedToolCalls[i];
+                          if (current && current.name === data.name && current.status === "running") {
+                            updatedToolCalls[i] = {
+                              ...current,
+                              output: data.output,
+                              status: "completed",
+                            };
                             break;
                           }
                         }
@@ -190,75 +195,170 @@ export function Chat() {
     }
   };
 
+  const TOOL_UI_META: Record<string, { runningLabel: string; summaryLabel: string; icon: React.ReactNode }> = {
+    lookup_indian_statute: {
+      runningLabel: "Checking Indian Acts & sections...",
+      summaryLabel: "Statute Sources",
+      icon: <Scale size={14} />,
+    },
+    get_rbi_notifications: {
+      runningLabel: "Fetching RBI notifications & circulars...",
+      summaryLabel: "RBI Circulars & Notifications",
+      icon: <Landmark size={14} />,
+    },
+    get_sebi_circulars: {
+      runningLabel: "Fetching SEBI circulars & orders...",
+      summaryLabel: "SEBI Circulars & Orders",
+      icon: <ShieldCheck size={14} />,
+    },
+  };
+
   const renderToolCall = (tool: ToolCall, index: number) => {
+    const meta = TOOL_UI_META[tool.name] || {
+      runningLabel: "Searching the web...",
+      summaryLabel: "Web Search Sources",
+      icon: <Globe size={14} />,
+    };
+
     if (tool.status === "running") {
       return (
         <div key={tool.id} className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] bg-black/5 dark:bg-white/5 p-2 rounded-lg mb-3 border border-[var(--border-color)] w-fit animate-fade-in-up">
           <Search size={14} className="animate-pulse" />
-          <span className="animate-pulse">Searching the web...</span>
+          <span className="animate-pulse">{meta.runningLabel}</span>
         </div>
       );
     }
 
-    if (tool.name.includes("tavily") && tool.output) {
-      let urls: string[] = [];
+    if (tool.output) {
+      let items: { title: string; url: string; domain: string; isOfficial?: boolean }[] = [];
+      let usedFallback = false;
+      let isOfficialEnvelope: boolean | undefined = undefined;
+
       try {
-        let parsed = typeof tool.output === 'string' ? JSON.parse(tool.output) : tool.output;
-        if (Array.isArray(parsed)) {
-           urls = parsed.map((res: any) => res.url).filter(Boolean);
+        const parsed = typeof tool.output === "string" ? JSON.parse(tool.output) : tool.output;
+
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.results)) {
+          usedFallback = Boolean(parsed.used_fallback);
+          isOfficialEnvelope = typeof parsed.is_official_source === "boolean" ? parsed.is_official_source : undefined;
+          items = parsed.results
+            .filter((res: any) => res && res.url)
+            .map((res: any) => {
+              let fallbackDomain = res.domain || "";
+              if (!fallbackDomain) {
+                try {
+                  fallbackDomain = new URL(res.url).hostname.replace("www.", "");
+                } catch {
+                  fallbackDomain = res.url;
+                }
+              }
+              return {
+                title: res.title || fallbackDomain,
+                url: res.url,
+                domain: fallbackDomain,
+                isOfficial: Boolean(res.is_official_source),
+              };
+            });
+        } else if (Array.isArray(parsed)) {
+          items = parsed
+            .filter((res: any) => res && res.url)
+            .map((res: any) => {
+              let domain = "";
+              try {
+                domain = new URL(res.url).hostname.replace("www.", "");
+              } catch {
+                domain = res.url;
+              }
+              return { title: res.title || domain, url: res.url, domain, isOfficial: false };
+            });
         }
-      } catch (e) {
+      } catch {
         // Ignored
       }
 
-      urls = Array.from(new Set(urls));
+      // Deduplicate by URL
+      const seen = new Set<string>();
+      items = items.filter((item) => {
+        if (seen.has(item.url)) return false;
+        seen.add(item.url);
+        return true;
+      });
 
-      if (urls.length > 0) {
+      if (items.length > 0) {
         return (
-          <details key={tool.id} className="mt-4 pt-3 border-t border-[var(--border-color)] animate-fade-in-up group" style={{ animationDelay: '0.1s' }}>
+          <details key={tool.id} className="mt-4 pt-3 border-t border-[var(--border-color)] animate-fade-in-up group" style={{ animationDelay: "0.1s" }}>
             <summary className="text-xs font-semibold mb-2 flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer select-none outline-none list-none group-open:mb-3">
-               <Globe size={14} /> Web Search Sources
-               <ChevronDown size={14} className="transition-transform group-open:rotate-180 ml-auto" />
+              {meta.icon}
+              <span>{meta.summaryLabel}</span>
+              {isOfficialEnvelope === true && !usedFallback && (
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                  Official
+                </span>
+              )}
+              {usedFallback && (
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                  Fallback used
+                </span>
+              )}
+              <ChevronDown size={14} className="transition-transform group-open:rotate-180 ml-auto" />
             </summary>
             <div className="flex flex-col gap-2">
-              {urls.map((url, idx) => {
-                try {
-                  const domain = new URL(url).hostname.replace('www.', '');
-                  return (
-                    <a 
-                      key={idx} 
-                      href={url} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
-                      className="flex flex-col gap-0.5 text-xs bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 p-2.5 rounded-lg border border-[var(--border-color)] transition-colors w-full max-w-sm"
-                      title={url}
-                    >
-                      <span className="font-semibold text-[var(--text-primary)] truncate">{domain}</span>
-                      <span className="text-[10px] text-[var(--text-secondary)] truncate">{url}</span>
-                    </a>
-                  );
-                } catch {
-                  return null;
-                }
-              })}
+              {items.map((item, idx) => (
+                <a
+                  key={idx}
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex flex-col gap-0.5 text-xs bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 p-2.5 rounded-lg border border-[var(--border-color)] transition-colors w-full max-w-sm"
+                  title={item.url}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-[var(--text-primary)] truncate">{item.title}</span>
+                    {item.isOfficial && (
+                      <span className="text-[9px] flex-shrink-0 px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                        .gov/.org
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-[var(--text-secondary)] truncate">{item.domain}</span>
+                </a>
+              ))}
             </div>
           </details>
+        );
+      }
+
+      if (isOfficialEnvelope !== undefined || usedFallback) {
+        return (
+          <div key={tool.id} className="mt-4 pt-3 border-t border-[var(--border-color)] flex items-center gap-1.5 text-xs text-[var(--text-secondary)] animate-fade-in-up">
+            {meta.icon}
+            <span>{meta.summaryLabel}</span>
+            {isOfficialEnvelope === true && !usedFallback && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                Official
+              </span>
+            )}
+            {usedFallback && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                Fallback used
+              </span>
+            )}
+            <span className="text-[10px] opacity-70 ml-1">No matching items</span>
+          </div>
         );
       }
     }
     return null;
   };
 
-  const parseMessageContent = (content: string) => {
+  const parseMessageContent = (content: string, isStreaming = false) => {
     let mainContent = content;
     let followUps: string[] = [];
     let parsedSources: {name: string, url: string}[] = [];
 
-    try {
-      // Clean up markdown block if it exists
-      const cleanedContent = content.replace(/^```(?:json)?\n?/i, '').replace(/\n?```$/i, '').trim();
-      if (!cleanedContent) return { mainContent: "", followUps, parsedSources };
+    const cleanedContent = content.replace(/^```(?:json)?\n?/i, '').replace(/\n?```$/i, '').trim();
+    if (!cleanedContent) return { mainContent: "", followUps, parsedSources };
 
+    try {
       const parsed = JSON.parse(cleanedContent);
       mainContent = parsed.answer || "";
       
@@ -274,11 +374,32 @@ export function Chat() {
     } catch (e) {
       // If JSON is incomplete (streaming), extract just the answer field with regex
       const answerMatch = content.match(/"answer"\s*:\s*"([\s\S]*?)(?:"\s*,|"\s*\}|$)/);
-      if (answerMatch) {
+      if (answerMatch && answerMatch[1] !== undefined) {
         // Unescape quotes and newlines
         mainContent = answerMatch[1].replace(/\\"/g, '"').replace(/\\n/g, '\n');
+      } else if (!isStreaming) {
+        // Model returned plain Markdown or malformed JSON — show it instead of hiding the reply
+        const followUpRegex = /\n*(?:#{1,4}\s*|\*{0,2})(?:Suggested\s+)?Follow[- ]?[Uu]p\s+Questions?\s*:?\*{0,2}\s*\n+([\s\S]*)$/;
+        const match = content.match(followUpRegex);
+        if (match && match[1]) {
+          const items = match[1]
+            .split("\n")
+            .map((line) => line.replace(/^\s*(?:\d+[\.\)]|[-*•])\s*/, "").trim())
+            .filter((line) => line.length > 0 && line.endsWith("?"));
+          if (items.length > 0) {
+            followUps = items.slice(0, 5);
+            mainContent = content.slice(0, match.index).trim();
+          } else {
+            mainContent = content;
+          }
+        } else {
+          mainContent = content;
+        }
+      } else if (!cleanedContent.startsWith("{") && !content.trimStart().startsWith("```")) {
+        // Plain Markdown is streaming (not JSON)
+        mainContent = content;
       } else {
-        // Before "answer" starts streaming, show nothing to avoid rendering raw syntax
+        // Before "answer" starts streaming in JSON, show loading dots
         mainContent = "";
       }
     }
@@ -300,7 +421,10 @@ export function Chat() {
 
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto mb-6 pr-2 flex flex-col gap-6 scroll-smooth">
         {messages.map((message, index) => {
-          const { mainContent, followUps, parsedSources } = parseMessageContent(message.content);
+          const { mainContent, followUps, parsedSources } =
+            message.role === "assistant"
+              ? parseMessageContent(message.content, Boolean(message.isStreaming))
+              : { mainContent: message.content, followUps: [], parsedSources: [] };
 
           return (
             <div
@@ -406,9 +530,10 @@ export function Chat() {
                       {followUps.map((question, qIdx) => (
                         <button
                           key={qIdx}
+                          type="button"
                           onClick={() => submitQuery(question)}
                           disabled={isLoading}
-                          className="text-left text-[13px] bg-[var(--glass-bg)] hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] text-[var(--text-primary)] px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] transition-all duration-200 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed w-full"
+                          className="cursor-pointer text-left text-[13px] bg-[var(--glass-bg)] hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] text-[var(--text-primary)] px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] hover:border-[var(--text-primary)] transition-all duration-200 shadow-sm active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed w-full"
                         >
                           {question}
                         </button>
